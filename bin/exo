@@ -291,9 +291,20 @@ ensure_playwright_browser() {
   nm @playwright/test/cli.js install chromium
 }
 
+#######################################
+# build_extension [--no-typecheck] <out>. check passes --no-typecheck: its
+# `tsc --noEmit` already checked every file tsconfig.build.json covers.
+#######################################
 build_extension() {
+  local typecheck=1
+  if [[ "${1}" == --no-typecheck ]]; then
+    typecheck=0
+    shift
+  fi
   local out="${1}"
-  EXO_DIST="${out}" nm typescript/bin/tsc -p tsconfig.build.json
+  if (( typecheck )); then
+    EXO_DIST="${out}" nm typescript/bin/tsc -p tsconfig.build.json
+  fi
   EXO_DIST="${out}" nm vite/bin/vite.js build
 }
 
@@ -359,7 +370,7 @@ cmd_check() {
     # Its own directory: the suite's build must not reload the extension the
     # user has loaded from dist/.
     log::info "build for e2e | out='dist-e2e'"
-    build_extension dist-e2e
+    build_extension --no-typecheck dist-e2e
     log::info "playwright"
     EXO_DIST=dist-e2e nm @playwright/test/cli.js test
   fi
