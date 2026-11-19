@@ -297,20 +297,57 @@ build_extension() {
   EXO_DIST="${out}" nm vite/bin/vite.js build
 }
 
+#######################################
+# Run a command with each output line prefixed `[<tag>] `, then one status
+# line, since eslint and tsc print nothing when they pass. pipefail makes the
+# pipeline's status the command's, not sed's.
+#######################################
+tagged() {
+  local tag="${1}" rc=0
+  "${@:2}" 2>&1 | sed -u "s/^/[${tag}] /" || rc=$?
+  if (( rc )); then
+    print -r -- "[${tag}] failed | exit=${rc}"
+  else
+    print -r -- "[${tag}] passed"
+  fi
+  return "${rc}"
+}
+
+#######################################
+# eslint, prettier, tsc and vitest at once (none writes what another reads).
+# Waits for all four, then fails naming every tool that failed.
+#######################################
+static_checks() {
+  local -a mounted=("${FARM}"/*(N-/))
+  local -a files=(${(f)"$(prettier_files)"})
+  # Parallel arrays, not an associative one: zsh stores `pids[x]=$!` as the
+  # literal text '$!'.
+  local -a tools=() pids=() failed=()
+  local i
+  log::info "eslint, prettier, tsc, vitest (concurrent)"
+  tagged eslint nm eslint/bin/eslint.js . "${mounted[@]}" --max-warnings 0 &
+  tools+=(eslint) pids+=($!)
+  tagged prettier nm prettier/bin/prettier.cjs --check --ignore-path .prettierignore "${files[@]}" &
+  tools+=(prettier) pids+=($!)
+  tagged tsc nm typescript/bin/tsc --noEmit &
+  tools+=(tsc) pids+=($!)
+  tagged vitest nm vitest/vitest.mjs run --reporter=dot &
+  tools+=(vitest) pids+=($!)
+  for i in {1..${#pids}}; do
+    wait "${pids[i]}" || failed+=("${tools[i]}")
+  done
+  if (( ${#failed} )); then
+    log::err "static checks failed | tools='${(j:, :)failed}'"
+    return 1
+  fi
+}
+
 cmd_check() {
   cd "${FW}"
   need_node
   cmd_link
   check_plugin_folders
-  local -a mounted=("${FARM}"/*(N-/))
-  log::info "eslint"
-  nm eslint/bin/eslint.js . "${mounted[@]}" --max-warnings 0
-  log::info "prettier"
-  nm prettier/bin/prettier.cjs --check --ignore-path .prettierignore ${(f)"$(prettier_files)"}
-  log::info "tsc"
-  nm typescript/bin/tsc --noEmit
-  log::info "vitest"
-  nm vitest/vitest.mjs run --reporter=dot
+  static_checks
   log::info "lockfile registry"
   lockfile_assert
   log::info "leak grep"
