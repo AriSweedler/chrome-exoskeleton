@@ -1,7 +1,8 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import type {BrowserContext} from '@playwright/test';
-import {test, expect} from './fixtures';
+import {test as base, expect} from './fixtures';
 import {openFixturePage, seenKeys, toastContainer, waitForKeybindings} from './helpers';
 import {GDOC_URL, GDOC_HTML} from './fixture-pages';
 
@@ -21,7 +22,21 @@ import {GDOC_URL, GDOC_HTML} from './fixture-pages';
  */
 
 const dist = path.resolve(process.env.EXO_DIST ?? 'dist');
-const stampPath = path.join(dist, 'build-stamp.json');
+
+// A new stamp reloads every browser that loaded the build it lands in, and
+// the other workers' browsers load `dist`: each test here gets its own copy.
+const test = base.extend<{stampPath: string}>({
+    // eslint-disable-next-line no-empty-pattern
+    extensionDir: async ({}, use) => {
+        const copy = fs.mkdtempSync(path.join(os.tmpdir(), 'exo-autoreload-'));
+        fs.cpSync(dist, copy, {recursive: true});
+        await use(copy);
+        fs.rmSync(copy, {recursive: true, force: true});
+    },
+    stampPath: async ({extensionDir}, use) => {
+        await use(path.join(extensionDir, 'build-stamp.json'));
+    },
+});
 
 type Worker = {
     evaluate: <T, A>(fn: (arg: A) => Promise<T> | T, arg?: A) => Promise<T>;
@@ -66,18 +81,9 @@ async function enableDeveloperMode(context: BrowserContext): Promise<void> {
 }
 
 test.describe('the edit loop', () => {
-    let original: string;
-
-    test.beforeEach(() => {
-        original = fs.readFileSync(stampPath, 'utf8');
-    });
-
-    test.afterEach(() => {
-        fs.writeFileSync(stampPath, original);
-    });
-
     test('a new build goes live: the extension reloads, the pages keep their state, one toast', async ({
         context,
+        stampPath,
     }) => {
         await enableDeveloperMode(context);
 

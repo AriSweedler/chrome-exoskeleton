@@ -5,19 +5,23 @@ import path from 'path';
 const pathToExtension = path.resolve(process.env.EXO_DIST ?? 'dist');
 
 export const test = base.extend<{
+    extensionDir: string;
     context: BrowserContext;
     extensionId: string;
 }>({
-    // eslint-disable-next-line no-empty-pattern
-    context: async ({}, use) => {
+    // The build the browser loads. Tests run in parallel workers that share
+    // this directory, so a spec that writes into its build overrides this
+    // with a private copy (auto-reload.spec.ts).
+    extensionDir: [pathToExtension, {option: true}],
+    context: async ({extensionDir}, use) => {
         const context = await chromium.launchPersistentContext('', {
             channel: 'chromium',
             // SLOWMO=400 npx playwright test --headed — slows every action
             // when debugging a spec visually (npm run demo is the guided tour).
             slowMo: process.env.SLOWMO ? Number(process.env.SLOWMO) : 0,
             args: [
-                `--disable-extensions-except=${pathToExtension}`,
-                `--load-extension=${pathToExtension}`,
+                `--disable-extensions-except=${extensionDir}`,
+                `--load-extension=${extensionDir}`,
             ],
         });
         await use(context);

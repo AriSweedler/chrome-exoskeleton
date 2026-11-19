@@ -30,7 +30,11 @@ const active = roots.filter(
 export default defineConfig({
     timeout: 30_000,
     retries: 0,
-    workers: 1, // extensions need a persistent context; no parallel isolation
+    // Each test launches its own browser on a fresh temporary profile, so
+    // workers share only the build directory, which no spec writes into
+    // (auto-reload.spec.ts stamps a private copy).
+    workers: 4,
+    fullyParallel: true,
     reporter: 'list',
     projects: [
         {name: 'framework', testDir: './e2e'},
