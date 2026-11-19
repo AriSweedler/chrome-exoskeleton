@@ -283,12 +283,121 @@ identity_check() {
   rm -f "${patterns}"
 }
 
+#######################################
+# The chromium executable this Playwright version drives (honours
+# PLAYWRIGHT_BROWSERS_PATH).
+#######################################
+playwright_chromium() {
+  node -e "console.log(require('${FW}/node_modules/playwright-core').chromium.executablePath())"
+}
+
+#######################################
+# The chromium-<rev> directory holding an executable; empty when it has none.
+#######################################
+chromium_rev_dir() {
+  local dir="${1}"
+  while [[ "${dir}" != / && "${dir:t}" != chromium-<-> ]]; do
+    dir="${dir:h}"
+  done
+  [[ "${dir}" != / ]] && print -r -- "${dir}"
+}
+
+#######################################
+# Run a command with a time limit in seconds; killed by SIGALRM (exit 142)
+# when it runs over. perl, since macOS has no timeout(1).
+#######################################
+with_timeout() {
+  perl -e 'alarm shift; exec @ARGV or die "exec: $!\n"' "${@}"
+}
+
+#######################################
+# The browser launches: a folder check passes over a half-extracted install.
+#######################################
+probe_chromium() {
+  [[ -x "${1}" ]] && with_timeout 30 "${1}" --headless --version >/dev/null 2>&1
+}
+
+#######################################
+# Unpack a chromium download into its chromium-<rev> dir and mark it
+# installed, as Playwright's installer would have.
+#######################################
+unzip_chromium() {
+  local dir="${1}" zip="${2}"
+  run_mut rm -rf "${dir}" "${dir:h}/__dirlock"
+  run_mut mkdir -p "${dir}"
+  run_mut ditto -x -k "${zip}" "${dir}"
+  run_mut touch "${dir}/INSTALLATION_COMPLETE"
+}
+
+#######################################
+# Playwright's installer for the revision of <dir>. It has hung in
+# extraction after a complete download (2026-11-18, twice), so a watcher
+# tests each new download zip of that revision; once one is whole and the
+# installer is still running 30 s later, it kills the installer and unzips
+# the download itself. Gives up after EXO_PLAYWRIGHT_INSTALL_TIMEOUT seconds
+# (default 300).
+#######################################
+install_chromium() {
+  local dir="${1}" rev="${${1:t}#chromium-}"
+  local deadline=$(( SECONDS + ${EXO_PLAYWRIGHT_INSTALL_TIMEOUT:-300} ))
+  local since zip="" whole_at=0 pid
+  since="$(mktemp)"
+  node "${FW}/node_modules/@playwright/test/cli.js" install chromium &
+  pid=$!
+  while kill -0 "${pid}" 2>/dev/null; do
+    if (( SECONDS >= deadline )); then
+      log::err "playwright install timed out | seconds='${EXO_PLAYWRIGHT_INSTALL_TIMEOUT:-300}'"
+      kill "${pid}"
+      break
+    fi
+    if (( ! whole_at )); then
+      zip="$(find "${TMPDIR:-/tmp}" -maxdepth 2 -name "playwright-download-chromium-*-${rev}.zip" -newer "${since}" 2>/dev/null | head -1)"
+      if [[ -n "${zip}" ]] && unzip -tq "${zip}" >/dev/null 2>&1; then
+        whole_at=${SECONDS}
+      fi
+    elif (( SECONDS - whole_at > 30 )); then
+      log::warn "playwright extraction hung after a complete download, unzipping it here | zip='${zip}'"
+      kill "${pid}"
+      wait "${pid}" 2>/dev/null || true
+      rm -f "${since}"
+      unzip_chromium "${dir}" "${zip}"
+      return 0
+    fi
+    sleep 2
+  done
+  rm -f "${since}"
+  wait "${pid}"
+}
+
+#######################################
+# A runnable Playwright chromium, or a reinstall of that revision; a failed
+# reinstall prints the manual unzip.
+#######################################
 ensure_playwright_browser() {
-  if [[ -d "${HOME}/Library/Caches/ms-playwright" || -d "${HOME}/.cache/ms-playwright" ]]; then
+  local exe dir rc=0
+  exe="$(playwright_chromium)"
+  if probe_chromium "${exe}"; then
+    log::info "playwright chromium runs | exe='${exe}'"
     return 0
   fi
-  log::info "installing the Playwright chromium build"
-  nm @playwright/test/cli.js install chromium
+  dir="$(chromium_rev_dir "${exe}" || true)"
+  if [[ -z "${dir}" ]]; then
+    log::err "playwright chromium is not under a chromium-<rev> dir | exe='${exe}'"
+    return 1
+  fi
+  log::warn "playwright chromium missing or broken, reinstalling | exe='${exe}' dir='${dir}'"
+  run_mut rm -rf "${dir}"
+  install_chromium "${dir}" || rc=$?
+  if (( rc == 0 )) && probe_chromium "${exe}"; then
+    log::info "playwright chromium reinstalled | exe='${exe}'"
+    return 0
+  fi
+  log::err "playwright chromium install failed or hung | exit='${rc}' dir='${dir}'"
+  print -u2 -r -- "If the download finished (the progress bar reached 100%) and extraction hung, unzip it by hand:"
+  print -u2 -r -- "  zip=\"\$(ls -t ${TMPDIR:-/tmp/}playwright-download-*/*.zip | head -1)\""
+  print -u2 -r -- "  rm -rf '${dir}' '${dir:h}/__dirlock' && mkdir -p '${dir}' && ditto -x -k \"\${zip}\" '${dir}'"
+  print -u2 -r -- "  touch '${dir}/INSTALLATION_COMPLETE'"
+  return 1
 }
 
 #######################################
