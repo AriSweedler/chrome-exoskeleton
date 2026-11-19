@@ -2,8 +2,11 @@ import {test, expect} from './fixtures';
 
 test('NAVIGATE_WITH_TOAST shows toast after navigation completes', async ({context}) => {
     const page = await context.newPage();
+    const loaded = page.waitForEvent('console', (msg) =>
+        msg.text().includes('chrome exoskeleton loaded'),
+    );
     await page.goto('https://example.com');
-    await page.waitForTimeout(1500); // wait for content script to load
+    await loaded;
 
     let [sw] = context.serviceWorkers();
     if (!sw) sw = await context.waitForEvent('serviceworker');
