@@ -1,5 +1,38 @@
 import {describe, it, expect, beforeEach, vi} from 'vitest';
-import {GitHubHandler} from '@exo/plugins/richlink/handlers/github.handler';
+import {
+    GitHubHandler,
+    prTitleFromDocumentTitle,
+} from '@exo/plugins/richlink/handlers/github.handler';
+
+describe('prTitleFromDocumentTitle', () => {
+    it('should strip the author, PR number, and repository suffix', () => {
+        expect(
+            prTitleFromDocumentTitle(
+                'cleanup(domains): Remove the legacy SPF include for example.com by some-user · Pull Request #229629 · owner/repo',
+            ),
+        ).toBe('cleanup(domains): Remove the legacy SPF include for example.com');
+    });
+
+    it('should keep a title that itself contains " by "', () => {
+        expect(
+            prTitleFromDocumentTitle(
+                'Bump deps by dependabot by ari · Pull Request #12 · owner/repo',
+            ),
+        ).toBe('Bump deps by dependabot');
+    });
+
+    it('should strip the suffix when the title has no author', () => {
+        expect(prTitleFromDocumentTitle('Fix auth · Pull Request #7 · owner/repo')).toBe(
+            'Fix auth',
+        );
+    });
+
+    it('should return undefined for a non-PR page title', () => {
+        expect(prTitleFromDocumentTitle('owner/repo: the code')).toBeUndefined();
+        expect(prTitleFromDocumentTitle('Some issue · Issue #3 · owner/repo')).toBeUndefined();
+        expect(prTitleFromDocumentTitle('')).toBeUndefined();
+    });
+});
 
 describe('GitHubHandler', () => {
     let handler: GitHubHandler;
@@ -65,6 +98,36 @@ describe('GitHubHandler', () => {
         );
 
         document.body.removeChild(mockTitle);
+    });
+
+    it('should extract the PR title from the React layout header', () => {
+        // The React PR layout names the title span with a CSS-module class
+        // (`markdownTitle__<hash>`), not the classic `.markdown-title`.
+        const mockTitle = document.createElement('span');
+        mockTitle.className = 'f1 text-normal markdownTitle__jQX53G prc-Text-Text-9mHv3';
+        mockTitle.textContent = 'cleanup(domains): Remove the Microsoft 365 SPF include';
+        document.body.appendChild(mockTitle);
+
+        const format = handler.getFormats({url: 'https://github.com/user/repo/pull/123'})[0];
+        expect(format.text).toBe(
+            'cleanup(domains): Remove the Microsoft 365 SPF include (#123) (https://github.com/user/repo/pull/123)',
+        );
+
+        document.body.removeChild(mockTitle);
+    });
+
+    it('should fall back to document.title when the DOM has no known title element', () => {
+        document.title =
+            'cleanup(domains): Remove the legacy SPF include for example.com by some-user · Pull Request #229629 · owner/repo';
+
+        const format = handler.getFormats({
+            url: 'https://github.com/owner/repo/pull/229629',
+        })[0];
+        expect(format.text).toBe(
+            'cleanup(domains): Remove the legacy SPF include for example.com (#229629) (https://github.com/owner/repo/pull/229629)',
+        );
+
+        document.title = '';
     });
 
     it('should handle missing PR title', async () => {

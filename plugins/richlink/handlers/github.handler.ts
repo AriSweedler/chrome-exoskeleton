@@ -1,12 +1,37 @@
 import {Handler, type FormatContext} from '@exo/lib/richlink/base';
 import {queryFirstText} from '@exo/lib/dom';
 
+/**
+ * GitHub's document.title on a PR page:
+ * "<title> by <author> · Pull Request #<n> · <owner>/<repo>".
+ * The title is lazy and the author is optional, so the regex backtracks to the
+ * last " by " — a PR titled "Bump deps by dependabot" keeps all of itself.
+ * The author is a login (no spaces), which is what stops a title that contains
+ * " by " from being split there.
+ */
+const PR_DOCUMENT_TITLE = /^(?<title>.+?)(?: by [\w.\-[\]]+)? · Pull Request #\d+ · [^·]+$/u;
+
+/** The PR title from GitHub's document.title, or undefined when it is not a PR page title. */
+export function prTitleFromDocumentTitle(docTitle: string): string | undefined {
+    const title = PR_DOCUMENT_TITLE.exec(docTitle)?.groups?.title.trim();
+    return title || undefined;
+}
+
 export class GitHubHandler extends Handler {
     readonly label: string = 'GitHub PR';
     readonly priority: number = 10;
 
     // Path segment index for the PR number in /org/repo/pull/{number}
     protected static readonly PR_NUMBER_INDEX = 4;
+
+    // `.markdown-title` and `.gh-header-title` are the classic layout; the
+    // React layout prefixes a CSS-module class with `markdownTitle`.
+    private static readonly TITLE_SELECTORS = [
+        '.markdown-title',
+        '.gh-header-title',
+        '.js-issue-title',
+        '[class*="markdownTitle"]',
+    ];
 
     /** Extract the PR number from a GitHub PR URL, or undefined if not found. */
     protected parsePrNumber(url: string): string | undefined {
@@ -35,8 +60,11 @@ export class GitHubHandler extends Handler {
     }
 
     extractLinkText({url}: FormatContext): string {
-        // Extract PR title from page - try multiple selectors for different GitHub layouts
-        const title = queryFirstText(['.markdown-title', '.gh-header-title', '.js-issue-title']);
+        // The page DOM is the source of truth; document.title is the fallback
+        // for layouts whose class names we don't know.
+        const title =
+            queryFirstText(GitHubHandler.TITLE_SELECTORS) ??
+            prTitleFromDocumentTitle(document.title);
         if (!title) {
             return 'GitHub PR';
         }
