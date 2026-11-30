@@ -45,7 +45,8 @@ GitHub renders diffs lazily (`content-visibility: auto`) and collapses a file
 a beat after it is marked viewed, so a scroll animated toward a position
 measured once lands wrong. Every scroll aimed at a file therefore jumps
 instantly to put the header just below whatever sticky chrome covers the top
-of the viewport (measured, not configured), then holds it there: a
+of the viewport (measured, not configured — GitHub stacks two bars there, so
+the whole stack counts), then holds it there: a
 ResizeObserver on the file and its ancestors re-pins after every layout
 shift above it (a diff above finishing its lazy render, a neighbor
 collapsing late), and a frame loop covers the first second for shifts that

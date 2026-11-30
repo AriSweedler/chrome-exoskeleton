@@ -81,6 +81,29 @@ describe('coverHeight', () => {
         expect(coverHeight(t, {ignoreCover: (el) => el === stuckToolbar})).toBe(24);
     });
 
+    it('walks down a stack of sticky chrome instead of reading only the top pixel', () => {
+        // GitHub's real stack: the PR toolbar at 0–49, the file-header bar
+        // stuck under it at 48–108. At the top pixel only the toolbar is
+        // under the point; the file bar sits lower, where a target near the
+        // stack would have found it and one scroll away would not.
+        const toolbar = box(0);
+        toolbar.style.position = 'sticky';
+        toolbar.getBoundingClientRect = () => rect({top: 0, bottom: 49});
+        const fileBar = box(0);
+        fileBar.style.position = 'sticky';
+        fileBar.getBoundingClientRect = () => rect({top: 48, bottom: 108});
+        const t = target();
+        document.elementsFromPoint = (_x: number, y: number) =>
+            y <= 2
+                ? [toolbar, document.body]
+                : y < 108
+                  ? [fileBar, document.body]
+                  : [document.body];
+
+        expect(coverHeight(t)).toBe(108);
+        expect(restingTop(t, 6)).toBe(114);
+    });
+
     it('never counts the target, its own children or its ancestors as cover', () => {
         const t = target();
         const ownStickyHeader = document.createElement('div');

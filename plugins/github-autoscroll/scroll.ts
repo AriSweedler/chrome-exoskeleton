@@ -75,11 +75,25 @@ function chromeAt(target: HTMLElement, y: number, ignoreCover?: (element: Elemen
  * pixels from the top. Measured, not configured: whatever is stuck at the
  * top pixel above the target's horizontal center counts, except the target
  * itself, its ancestors and anything `ignoreCover` rules out.
+ *
+ * Sticky chrome stacks — GitHub puts the file-header bar under the PR
+ * toolbar — so the cover is the bottom of the whole stack, not only what
+ * sits at the top pixel. The stack is walked downward from the top of the
+ * viewport, never from the target, so the answer depends on the page and
+ * not on where the target happens to be; measuring near the target made the
+ * two readings chase each other every frame (a file pinned under a stack
+ * measured one cover, and the same file one scroll away measured another).
  */
 export function coverHeight(target: HTMLElement, options: CoverOptions = {}): number {
     const {minCover = 0, ignoreCover} = options;
     let cover = minCover;
     for (const {bottom} of chromeAt(target, 1, ignoreCover)) cover = Math.max(cover, bottom);
+    for (let probe = cover + 1; probe < window.innerHeight; probe = cover + 1) {
+        const bottoms = chromeAt(target, probe, ignoreCover).map((chrome) => chrome.bottom);
+        const bottom = bottoms.length > 0 ? Math.max(...bottoms) : 0;
+        if (bottom <= cover + 1) break;
+        cover = bottom;
+    }
     return cover;
 }
 

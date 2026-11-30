@@ -62,3 +62,38 @@ export const PR_HTML = `<!doctype html>
     ${KEYLOGGER_SNIPPET}
   </body>
 </html>`;
+
+/**
+ * GitHub stacks a second sticky bar under the PR toolbar (the file-header
+ * bar), so the chrome a pinned file must clear is 108px, not 48. A file
+ * measured near that stack reported one cover just under it and another one
+ * scroll away, and the pin chased the two every frame.
+ */
+export const FILE_BAR_HEIGHT = 60;
+/** Where a header comes to rest under the whole stack (cursor.ts PIN_GAP). */
+export const STACKED_PINNED_TOP = TOOLBAR_HEIGHT + FILE_BAR_HEIGHT + PIN_GAP;
+
+export const PR_STACKED_HTML = `<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8"><title>toy app</title>
+    <style>
+      body { margin: 0; }
+      html, body { overflow-anchor: none; }
+      .toolbar { position: sticky; top: 0; height: ${TOOLBAR_HEIGHT}px; background: #eee; }
+      .filebar { position: sticky; top: ${TOOLBAR_HEIGHT}px; height: ${FILE_BAR_HEIGHT}px; background: #ddd; }
+      .spacer { height: 300px; }
+      .tail { height: 3000px; }
+    </style>
+  </head>
+  <body>
+    <h1 id="app">toy app</h1>
+    <div class="spacer"></div>
+    <div class="toolbar PullRequestFilesToolbar-module__toolbar__ztHN6">Pull request toolbar</div>
+    <div class="filebar">Files changed</div>
+    ${renderFilesList(PR_FILES)}
+    <div class="tail"></div>
+    ${GITHUB_BEHAVIOR_SCRIPT}
+    ${KEYLOGGER_SNIPPET}
+  </body>
+</html>`;
