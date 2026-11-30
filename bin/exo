@@ -220,7 +220,10 @@ prettier_files() {
   for dir in src e2e; do
     [[ -d "${dir}" ]] && dirs+=("${dir}")
   done
-  find -L "${dirs[@]}" -type f \( -name '*.ts' -o -name '*.tsx' -o -name '*.css' \) -not -path '*/node_modules/*'
+  # realpath, deduped: prettier 3.7 refuses an argument that is itself a symlink and exits 2 even
+  # after printing "All matched files use Prettier code style!", and -L yields the mount path for
+  # every plugin file, the same real file when a plugin is mounted in both tiers.
+  find -L "${dirs[@]}" -type f \( -name '*.ts' -o -name '*.tsx' -o -name '*.css' \) -not -path '*/node_modules/*' -exec realpath {} + | sort -u
 }
 
 lockfile_assert() {
