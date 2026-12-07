@@ -1,6 +1,6 @@
 # save-page
 
-**Cmd+Shift+D saves the page and copies a prompt for Claude**, everywhere.
+**Cmd+Shift+D downloads the page and copies a prompt for Claude**, everywhere.
 
 The live DOM (what you see, after every script has run — not the server's
 HTML) is downloaded to the browser's download directory as

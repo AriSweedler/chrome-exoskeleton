@@ -6,7 +6,7 @@ import {claudePrompt, serializeDocument, snapshotFilename} from '@exo/plugins/sa
 import {downloadHtml} from '@exo/plugins/save-page/download';
 
 /**
- * Save the page as it is right now to the browser's download directory and
+ * Download the page as it is right now to the browser's download directory and
  * put a Claude Code prompt naming that file on the clipboard. Returns the
  * filename.
  */
@@ -23,11 +23,11 @@ export async function savePageForClaude(): Promise<string> {
     Notifications.show({
         tag: 'save-page.saved',
         type: NotificationType.Success,
-        message: 'Saved page, prompt copied',
+        message: 'Downloaded page, prompt copied',
         // Children replace the message line on screen; say it here too.
         children: (
             <>
-                <div>Saved page, prompt copied</div>
+                <div>Downloaded page, prompt copied</div>
                 <div style={{...theme.toast.preview, marginTop: '4px'}}>{prompt}</div>
             </>
         ),
@@ -38,7 +38,7 @@ export async function savePageForClaude(): Promise<string> {
 keybindings.register({
     key: 'd',
     modifiers: {meta: true, shift: true},
-    description: 'Save page as HTML, copy a Claude prompt for it',
+    description: 'Download page as HTML, copy a Claude prompt for it',
     context: 'Global',
     handler: () => {
         savePageForClaude().catch((err: unknown) => {
@@ -46,7 +46,7 @@ keybindings.register({
             Notifications.show({
                 tag: 'save-page.failed',
                 type: NotificationType.Error,
-                message: `Save failed: ${err instanceof Error ? err.message : String(err)}`,
+                message: `Download failed: ${err instanceof Error ? err.message : String(err)}`,
             });
         });
     },

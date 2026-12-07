@@ -39,6 +39,7 @@ describe('save-page page module', () => {
             expect.objectContaining({
                 key: 'd',
                 modifiers: {meta: true, shift: true},
+                description: 'Download page as HTML, copy a Claude prompt for it',
                 context: 'Global',
             }),
         );
