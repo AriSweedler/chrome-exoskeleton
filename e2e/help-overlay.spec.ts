@@ -117,8 +117,11 @@ test.describe('help overlay (real browser)', () => {
         const page = await openFixturePage(context, PAGE_URL, PAGE_HTML);
         await openHelp(page);
 
-        // Clear the '?' announce toast so the Backspace row's guard
+        // The filter holds focus on open, so blur it first: Backspace must
+        // reach the page's "Dismiss notifications" binding, not edit the
+        // filter. Clear the '?' announce toast so that row's guard
         // (Notifications.hasVisible) is false.
+        await page.locator('#exo-help-filter').blur();
         await page.keyboard.press('Backspace');
         await expect(
             page.locator('#exo-notification-container .chrome-ext-notification'),
@@ -158,13 +161,59 @@ test.describe('help overlay (real browser)', () => {
         }).toPass({timeout: 2000});
     });
 
-    test('q closes the overlay from the keyboard', async ({context}) => {
+    test('Escape closes the overlay from the keyboard', async ({context}) => {
         const page = await openFixturePage(context, PAGE_URL, PAGE_HTML);
         await openHelp(page);
 
-        await page.keyboard.press('q');
+        await page.keyboard.press('Escape');
 
         await expect(overlay(page)).toHaveCount(0);
+    });
+
+    test('typing q into the filter narrows instead of closing', async ({context}) => {
+        const page = await openFixturePage(context, PAGE_URL, PAGE_HTML);
+        await openHelp(page);
+
+        await page.keyboard.type('q');
+
+        await expect(overlay(page)).toBeVisible();
+        await expect(page.locator('#exo-help-filter')).toHaveValue('q');
+    });
+
+    test('Tab and arrows move the selection, Enter runs it, and focus stays in the filter', async ({
+        context,
+    }) => {
+        await context.grantPermissions(['clipboard-write'], {
+            origin: new URL(PAGE_URL).origin,
+        });
+        const page = await openFixturePage(context, PAGE_URL, PAGE_HTML);
+        await openHelp(page);
+
+        const activeElementId = () =>
+            page.evaluate(() => (document.activeElement as HTMLElement | null)?.id ?? '');
+        const selected = page.locator('.exo-help-selected');
+
+        // The filter holds focus on open, and the first row is selected.
+        expect(await activeElementId()).toBe('exo-help-filter');
+        await expect(selected).toHaveCount(1);
+        const seen = new Set<string>([(await selected.textContent()) ?? '']);
+
+        // Tab twice and ArrowDown once walk the selection; focus never leaves
+        // the filter (the keydown handler preventDefaults Tab).
+        for (const key of ['Tab', 'Tab', 'ArrowDown']) {
+            await page.keyboard.press(key);
+            await expect(selected).toHaveCount(1);
+            seen.add((await selected.textContent()) ?? '');
+            expect(await activeElementId()).toBe('exo-help-filter');
+        }
+        expect(seen.size).toBeGreaterThan(1);
+
+        // Narrow to one known runnable binding; Enter runs it and closes.
+        await page.keyboard.type('copy rich');
+        await expect(selected).toContainText('Copy rich link');
+        await page.keyboard.press('Enter');
+        await expect(overlay(page)).toHaveCount(0);
+        await expectToast(page, /Copier:/);
     });
 });
 

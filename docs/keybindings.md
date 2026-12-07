@@ -32,14 +32,14 @@ keybindings.registerAll([
         key: 'e',
         description: 'Toggle execution details',
         handler: () => toggleExecution(),
-        context: 'Deploys'
+        context: 'Deploys',
     },
     {
         key: 'x',
         description: 'Show active execution',
         handler: () => displayActiveExecution(),
-        context: 'Deploys'
-    }
+        context: 'Deploys',
+    },
 ]);
 ```
 
@@ -64,20 +64,21 @@ keybindings.unlisten();
 
 ```typescript
 interface Keybinding {
-  key?: string;                   // The key to press (e.g., 'e', 'Enter', '?')
-  sequence?: string[];            // OR a multi-keystroke chord (e.g., ['g', 'g'])
-  description: string;            // Human-readable description
-  handler: () => void;            // Function to call when key is pressed
-  modifiers?: {                   // Optional modifier keys (single-key bindings)
-    ctrl?: boolean;
-    shift?: boolean;
-    alt?: boolean;
-    meta?: boolean;               // Command on Mac, Windows key on PC
-  };
-  context?: string;               // Optional grouping (e.g., "GitHub", "Docs")
-  when?: () => boolean;           // Optional guard: while false the key falls through to the page
-  silent?: boolean;               // Skip the "exo keystroke" announcement
-  helpGroup?: string;             // Collapse with same-named bindings into one expandable help row
+    key?: string; // The key to press (e.g., 'e', 'Enter', '?')
+    sequence?: string[]; // OR a multi-keystroke chord (e.g., ['g', 'g'])
+    description: string; // Human-readable description
+    handler: () => void; // Function to call when key is pressed
+    modifiers?: {
+        // Optional modifier keys (single-key bindings)
+        ctrl?: boolean;
+        shift?: boolean;
+        alt?: boolean;
+        meta?: boolean; // Command on Mac, Windows key on PC
+    };
+    context?: string; // Optional grouping (e.g., "GitHub", "Docs")
+    when?: () => boolean; // Optional guard: while false the key falls through to the page
+    silent?: boolean; // Skip the "exo keystroke" announcement
+    helpGroup?: string; // Collapse with same-named bindings into one expandable help row
 }
 ```
 
@@ -87,10 +88,10 @@ Exactly one of `key` and `sequence` must be set.
 
 ```typescript
 keybindings.register({
-    sequence: ['g', 'g'],           // steps: plain keys or 'shift+g' / 'ctrl+x'
+    sequence: ['g', 'g'], // steps: plain keys or 'shift+g' / 'ctrl+x'
     description: 'Go to the top',
     handler: () => goToTop(),
-    context: 'My Feature'
+    context: 'My Feature',
 });
 // Clean up with: keybindings.unregisterSequence(['g', 'g'])
 ```
@@ -121,7 +122,7 @@ keybindings.register({
     key: 'v',
     description: 'Mark current file as viewed',
     handler: () => markFileAsViewed(),
-    context: 'GitHub PR'
+    context: 'GitHub PR',
 });
 ```
 
@@ -132,8 +133,8 @@ keybindings.register({
     key: 's',
     description: 'Save document',
     handler: () => saveDocument(),
-    modifiers: { ctrl: true },
-    context: 'Editor'
+    modifiers: {ctrl: true},
+    context: 'Editor',
 });
 ```
 
@@ -179,12 +180,12 @@ export function MyComponent() {
 The registry's notifier receives a `tag` with every banner, a dotted name
 under one root so a host can mute the whole family or one branch of it:
 
-| banner                                       | tag                            |
-| -------------------------------------------- | ------------------------------ |
-| "exo keystroke" for a fired binding          | `keystroke.fired.<context>`    |
-| … for a binding with no `context`            | `keystroke.fired`              |
-| pending sequence (`**pending** \`g\` …`)     | `keystroke.pending`            |
-| pass-through armed / "passed `x` to the page" | `keystroke.pass-through`       |
+| banner                                        | tag                         |
+| --------------------------------------------- | --------------------------- |
+| "exo keystroke" for a fired binding           | `keystroke.fired.<context>` |
+| … for a binding with no `context`             | `keystroke.fired`           |
+| pending sequence (`**pending** \`g\` …`)      | `keystroke.pending`         |
+| pass-through armed / "passed `x` to the page" | `keystroke.pass-through`    |
 
 `<context>` is the binding's `context` as a slug: lowercased, every run of
 other characters one dash (`GitHub PR review` → `github-pr-review`). In the
@@ -198,7 +199,10 @@ The help overlay is automatically available by pressing `?`. It:
 - Groups keybindings by context
 - Shows formatted key combinations (e.g., "Ctrl + S")
 - Displays descriptions for each keybinding
-- Rows are clickable: clicking a row runs its binding; `q` or `Escape` or the backdrop closes it
+- Has a filter input focused on open: typing narrows the rows by case-insensitive token subsequence over description, key and context (modifier words like "shift", "cmd", "option" match the glyphs)
+- Quote a term to match the displayed key exactly and case-sensitively: `"G"` matches `⇧ + G` but not a plain `g`
+- Keyboard navigation: Tab / Shift+Tab and ↑↓ move the highlight, Enter to run it
+- Rows are clickable: clicking a row runs its binding; `Escape` or the backdrop closes it
 - Follows the system light/dark theme and widens into columns on short screens
 
 No additional setup required - it's built into the keybinding registry!
@@ -246,14 +250,14 @@ useEffect(() => {
             key: 'e',
             description: 'Toggle execution details',
             handler: toggleExecution,
-            context: 'Deploys'
+            context: 'Deploys',
         },
         {
             key: 'x',
             description: 'Show active execution',
             handler: displayActiveExecution,
-            context: 'Deploys'
-        }
+            context: 'Deploys',
+        },
     ]);
     keybindings.listen();
 

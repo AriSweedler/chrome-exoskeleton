@@ -69,6 +69,7 @@ const HELP_PALETTES = {
         contextHeader: 'hsla(0, 0%, 40%, 1)',
         rowSeparator: 'hsla(0, 0%, 94%, 1)',
         rowHover: 'hsla(0, 0%, 0%, 0.07)',
+        rowSelected: 'hsla(211, 100%, 50%, 0.14)',
         text: 'hsla(0, 0%, 20%, 1)',
         kbdBg: 'hsla(0, 0%, 93%, 1)',
         kbdBorder: 'hsla(0, 0%, 82%, 1)',
@@ -82,12 +83,17 @@ const HELP_PALETTES = {
         contextHeader: 'hsla(0, 0%, 65%, 1)',
         rowSeparator: 'hsla(0, 0%, 24%, 1)',
         rowHover: 'hsla(0, 0%, 100%, 0.08)',
+        rowSelected: 'hsla(211, 100%, 60%, 0.22)',
         text: 'hsla(0, 0%, 88%, 1)',
         kbdBg: 'hsla(0, 0%, 24%, 1)',
         kbdBorder: 'hsla(0, 0%, 36%, 1)',
         hint: 'hsla(0, 0%, 55%, 1)',
     },
 } as const;
+
+// The class the keyboard-navigation selection carries. Shared with the row
+// hover handler, which must not wipe the selected row's highlight.
+const HELP_SELECTED_CLASS = 'exo-help-selected';
 
 // Overlay layout: widen into more columns before ever scrolling.
 const HELP_COLUMN_WIDTH = 340;
@@ -666,6 +672,31 @@ export class KeybindingRegistry {
     `;
         panel.appendChild(title);
 
+        // A real <input> so typing narrows the rows without the registry's
+        // capture-phase handler firing page or registry bindings: it skips
+        // INPUT targets (isTypingInInputField), so keystrokes land here.
+        const filter = document.createElement('input');
+        filter.id = 'exo-help-filter';
+        filter.type = 'search';
+        filter.placeholder = 'Filter shortcuts… ("G" = exact key case)';
+        filter.setAttribute('aria-label', 'Filter shortcuts');
+        filter.autocomplete = 'off';
+        filter.style.cssText = `
+      display: block;
+      width: 100%;
+      box-sizing: border-box;
+      margin: 0 0 12px 0;
+      padding: 8px 10px;
+      font-family: inherit;
+      font-size: 14px;
+      color: ${colors.text};
+      background: ${colors.kbdBg};
+      border: 1px solid ${colors.kbdBorder};
+      border-radius: 6px;
+      outline: none;
+    `;
+        panel.appendChild(filter);
+
         // Context groups flow into CSS columns; each group stays whole.
         const groups = document.createElement('div');
         groups.id = 'exo-help-groups';
@@ -677,12 +708,54 @@ export class KeybindingRegistry {
 
         const rowBindings = new Map<HTMLElement, Keybinding>();
 
+        // The finder's index: every rendered row and helpGroup with the text
+        // its visibility is matched against, kept per context so a query can
+        // hide a whole context whose rows all fall away.
+        interface HelpRowEntry {
+            row: HTMLElement;
+            kb: Keybinding;
+            search: string;
+            keyText: string;
+        }
+        interface HelpGroupEntry {
+            name: string;
+            header: HTMLElement;
+            members: HTMLElement;
+            rows: HelpRowEntry[];
+            search: string;
+            keyText: string;
+        }
+        interface HelpContextEntry {
+            group: HTMLElement;
+            rows: HelpRowEntry[];
+            helpGroups: HelpGroupEntry[];
+        }
+        const contextEntries: HelpContextEntry[] = [];
+        const searchText = (...parts: string[]): string => parts.join(' ').toLowerCase();
+        // Spoken aliases for each modifier the library renders as a glyph, so
+        // the finder matches "Shift G" against `⇧ + G`; all four together
+        // read as Hyper. Key names are already in the formatted key.
+        const modifierWords = (kb: Keybinding): string => {
+            const modifiers = kb.modifiers ?? {};
+            const words = [
+                ...(modifiers.ctrl ? ['ctrl', 'control'] : []),
+                ...(modifiers.alt ? ['alt', 'option'] : []),
+                ...(modifiers.meta ? ['meta', 'cmd', 'command'] : []),
+                ...(modifiers.shift ? ['shift'] : []),
+            ];
+            if (modifiers.ctrl && modifiers.alt && modifiers.meta && modifiers.shift) {
+                words.push('hyper');
+            }
+            return words.join(' ');
+        };
+
         // Add keybindings grouped by context
         grouped.forEach((keybindings, context) => {
             // The group may fragment across columns (a page with one big
             // group must still be able to spread); rows never split, and the
             // header sticks with its first row.
             const group = document.createElement('div');
+            const contextEntry: HelpContextEntry = {group, rows: [], helpGroups: []};
 
             // Add context header
             const contextHeader = document.createElement('h3');
@@ -740,20 +813,29 @@ export class KeybindingRegistry {
                 row.appendChild(desc);
                 row.appendChild(keyDisplay);
                 row.addEventListener('mouseleave', () => {
-                    row.style.background = 'transparent';
+                    row.style.background = row.classList.contains(HELP_SELECTED_CLASS)
+                        ? colors.rowSelected
+                        : 'transparent';
                 });
                 return row;
             };
 
             // A help group's rows: its collapsed header and the hidden list
             // of member rows right below it, created at the first member.
-            const helpGroups = new Map<string, {header: HTMLElement; members: HTMLElement}>();
+            const helpGroups = new Map<string, HelpGroupEntry>();
             const membersOf = (name: string) => keybindings.filter((kb) => kb.helpGroup === name);
 
             // Add keybindings for this context
             keybindings.forEach((kb) => {
-                const row = makeRow('exo-help-row', kb.description, this.formatKeybinding(kb));
+                const keys = this.formatKeybinding(kb);
+                const row = makeRow('exo-help-row', kb.description, keys);
                 rowBindings.set(row, kb);
+                const rowEntry: HelpRowEntry = {
+                    row,
+                    kb,
+                    search: searchText(kb.description, modifierWords(kb), keys, context),
+                    keyText: keys,
+                };
 
                 // The same predicate the click handler uses decides the
                 // affordance at hover time (guards are dynamic): what
@@ -769,16 +851,19 @@ export class KeybindingRegistry {
                 const name = kb.helpGroup;
                 if (!name) {
                     group.appendChild(row);
+                    contextEntry.rows.push(rowEntry);
                     return;
                 }
                 let helpGroup = helpGroups.get(name);
                 if (!helpGroup) {
                     const all = membersOf(name);
-                    const keys = all.map((member) => this.formatKeybinding(member));
+                    const memberKeys = all.map((member) => this.formatKeybinding(member));
                     const header = makeRow(
                         'exo-help-group',
                         `▸ ${name}`,
-                        keys.length > 1 ? `${keys[0]} … ${keys[keys.length - 1]}` : keys[0],
+                        memberKeys.length > 1
+                            ? `${memberKeys[0]} … ${memberKeys[memberKeys.length - 1]}`
+                            : memberKeys[0],
                     );
                     header.setAttribute('aria-expanded', 'false');
                     // Expanding always works, whatever the members' guards.
@@ -791,19 +876,268 @@ export class KeybindingRegistry {
                     members.style.cssText = 'display: none; padding-left: 16px;';
                     group.appendChild(header);
                     group.appendChild(members);
-                    helpGroup = {header, members};
+                    helpGroup = {
+                        name,
+                        header,
+                        members,
+                        rows: [],
+                        search: searchText(name, memberKeys.join(' '), context),
+                        keyText: memberKeys.join(' '),
+                    };
                     helpGroups.set(name, helpGroup);
+                    contextEntry.helpGroups.push(helpGroup);
                 }
                 helpGroup.members.appendChild(row);
+                helpGroup.rows.push(rowEntry);
             });
 
             groups.appendChild(group);
+            contextEntries.push(contextEntry);
+        });
+
+        // Case-insensitive, token-based subsequence match: each whitespace-
+        // separated token must appear in order (fzf-style) somewhere in the
+        // haystack, but tokens may match in any order, so "spinnaker shift g"
+        // and "shift g" both find the same row.
+        const matchesToken = (haystack: string, token: string): boolean => {
+            let index = 0;
+            for (let i = 0; i < haystack.length; i += 1) {
+                if (haystack[i] === token[index]) {
+                    index += 1;
+                    if (index === token.length) return true;
+                }
+            }
+            return false;
+        };
+        interface FilterToken {
+            text: string;
+            exact: boolean;
+        }
+        // Tokenize a query: whitespace separates tokens; a token that starts
+        // with `"` runs to the next `"` (or the end, so it filters live while
+        // typing) and is an exact, case-sensitive key match; everything else
+        // is a lowercased fuzzy token.
+        const tokenize = (raw: string): FilterToken[] => {
+            const tokens: FilterToken[] = [];
+            let i = 0;
+            while (i < raw.length) {
+                const char = raw[i];
+                if (char === ' ' || char === '\t' || char === '\n') {
+                    i += 1;
+                    continue;
+                }
+                if (char === '"') {
+                    i += 1;
+                    const start = i;
+                    while (i < raw.length && raw[i] !== '"') i += 1;
+                    const text = raw.slice(start, i);
+                    if (i < raw.length) i += 1; // consume the closing quote
+                    if (text) tokens.push({text, exact: true});
+                    continue;
+                }
+                const start = i;
+                while (i < raw.length && !/\s/.test(raw[i])) i += 1;
+                const text = raw.slice(start, i);
+                if (text) tokens.push({text: text.toLowerCase(), exact: false});
+            }
+            return tokens;
+        };
+        const matches = (search: string, keyText: string, tokens: FilterToken[]): boolean =>
+            tokens.every((token) =>
+                token.exact ? keyText.includes(token.text) : matchesToken(search, token.text),
+            );
+
+        // A row is visible when neither it nor an ancestor up to `groups`
+        // carries display:none.
+        const isShown = (element: HTMLElement): boolean => {
+            let node: HTMLElement | null = element;
+            while (node) {
+                if (node.style.display === 'none') return false;
+                if (node === groups) return true;
+                node = node.parentElement;
+            }
+            return true;
+        };
+
+        const setGroupLabel = (entry: HelpGroupEntry, expanded: boolean): void => {
+            entry.header.setAttribute('aria-expanded', String(expanded));
+            const label = entry.header.querySelector('span');
+            if (label?.textContent) {
+                label.textContent = `${expanded ? '▾' : '▸'}${label.textContent.slice(1)}`;
+            }
+        };
+
+        // Keyboard navigation: one row is "selected"; Tab / Shift+Tab and
+        // ArrowDown / ArrowUp move it, Enter runs it, and focus never leaves
+        // the filter so typing keeps working. A helpGroup header is not a
+        // stop — moving onto a collapsed group's member expands it like a click.
+        let selected: HTMLElement | null = null;
+
+        const paintRow = (row: HTMLElement, isSelected: boolean): void => {
+            row.classList.toggle(HELP_SELECTED_CLASS, isSelected);
+            row.style.background = isSelected ? colors.rowSelected : 'transparent';
+            row.style.outline = isSelected ? `1px solid ${colors.kbdBorder}` : '';
+            row.style.outlineOffset = isSelected ? '-1px' : '';
+        };
+
+        const selectRow = (row: HTMLElement | null): void => {
+            if (selected === row) return;
+            if (selected) paintRow(selected, false);
+            selected = row;
+            if (!selected) return;
+            paintRow(selected, true);
+            if (typeof selected.scrollIntoView === 'function') {
+                selected.scrollIntoView({block: 'nearest'});
+            }
+        };
+
+        // A row is a navigation stop when it maps to an active binding and is
+        // shown — or hidden only by a collapsed helpGroup (which moving onto
+        // it expands). Rows the filter hides, and guard-false rows, are out.
+        const isStop = (row: HTMLElement): boolean => {
+            const kb = rowBindings.get(row);
+            if (!kb || !this.isActive(kb)) return false;
+            if (isShown(row)) return true;
+            if (row.style.display === 'none') return false;
+            const members = row.closest<HTMLElement>('.exo-help-group-members');
+            if (!members || members.style.display !== 'none') return false;
+            const header = members.previousElementSibling;
+            if (!(header instanceof HTMLElement) || header.style.display === 'none') return false;
+            const contextGroup = members.parentElement;
+            return contextGroup !== null && contextGroup.style.display !== 'none';
+        };
+
+        const stops = (): HTMLElement[] =>
+            Array.from(groups.querySelectorAll<HTMLElement>('.exo-help-row')).filter(isStop);
+
+        const expandGroupFor = (row: HTMLElement): void => {
+            const members = row.closest<HTMLElement>('.exo-help-group-members');
+            if (!members || members.style.display !== 'none') return;
+            const header = members.previousElementSibling;
+            if (!(header instanceof HTMLElement)) return;
+            header.setAttribute('aria-expanded', 'true');
+            members.style.display = 'block';
+            const label = header.querySelector('span');
+            if (label?.textContent) {
+                label.textContent = `▾${label.textContent.slice(1)}`;
+            }
+            this.fitHelpColumns(panel, groups);
+        };
+
+        const moveSelection = (delta: number): void => {
+            const list = stops();
+            if (list.length === 0) {
+                selectRow(null);
+                return;
+            }
+            const current = selected ? list.indexOf(selected) : -1;
+            const nextIndex =
+                current === -1
+                    ? delta > 0
+                        ? 0
+                        : list.length - 1
+                    : (current + delta + list.length) % list.length;
+            const next = list[nextIndex];
+            expandGroupFor(next);
+            selectRow(next);
+        };
+
+        const selectFirst = (): void => {
+            const list = stops();
+            selectRow(list.find((row) => isShown(row)) ?? list[0] ?? null);
+        };
+
+        // Toggle display on the rows already built (never rebuild), so the
+        // rowBindings map, hover guards and click-to-run keep working.
+        const applyFilter = (raw: string): void => {
+            const tokens = tokenize(raw);
+            contextEntries.forEach((entry) => {
+                let anyVisible = false;
+                entry.rows.forEach(({row, search, keyText}) => {
+                    const visible = matches(search, keyText, tokens);
+                    row.style.display = visible ? '' : 'none';
+                    if (visible) anyVisible = true;
+                });
+                entry.helpGroups.forEach((helpGroup) => {
+                    if (tokens.length === 0) {
+                        helpGroup.header.style.display = '';
+                        helpGroup.members.style.display = 'none';
+                        setGroupLabel(helpGroup, false);
+                        helpGroup.rows.forEach(({row}) => {
+                            row.style.display = '';
+                        });
+                        anyVisible = true;
+                        return;
+                    }
+                    const groupMatches =
+                        matches(helpGroup.search, helpGroup.keyText, tokens) ||
+                        helpGroup.rows.some(({search, keyText}) =>
+                            matches(search, keyText, tokens),
+                        );
+                    if (!groupMatches) {
+                        helpGroup.header.style.display = 'none';
+                        helpGroup.members.style.display = 'none';
+                        return;
+                    }
+                    // A match reveals the group expanded, keeping only the
+                    // members that match the query.
+                    helpGroup.header.style.display = '';
+                    helpGroup.members.style.display = 'block';
+                    setGroupLabel(helpGroup, true);
+                    helpGroup.rows.forEach(({row, search, keyText}) => {
+                        row.style.display = matches(search, keyText, tokens) ? '' : 'none';
+                    });
+                    anyVisible = true;
+                });
+                entry.group.style.display = anyVisible ? '' : 'none';
+            });
+            this.fitHelpColumns(panel, groups);
+            selectFirst();
+        };
+
+        filter.addEventListener('input', () => applyFilter(filter.value));
+        filter.addEventListener('keydown', (event) => {
+            if (event.key === 'Tab') {
+                event.preventDefault();
+                moveSelection(event.shiftKey ? -1 : 1);
+                return;
+            }
+            if (event.key === 'ArrowDown') {
+                event.preventDefault();
+                moveSelection(1);
+                return;
+            }
+            if (event.key === 'ArrowUp') {
+                event.preventDefault();
+                moveSelection(-1);
+                return;
+            }
+            if (event.key !== 'Enter') return;
+            event.preventDefault();
+            const selectedKb = selected ? rowBindings.get(selected) : undefined;
+            if (selectedKb && this.isActive(selectedKb)) {
+                this.hideHelp();
+                this.fire(selectedKb);
+                return;
+            }
+            // No selection (e.g. nothing matched): fall back to the first
+            // visible active row.
+            const first = Array.from(groups.querySelectorAll<HTMLElement>('.exo-help-row')).find(
+                (row) => {
+                    const kb = rowBindings.get(row);
+                    return kb !== undefined && isShown(row) && this.isActive(kb);
+                },
+            );
+            const kb = first ? rowBindings.get(first) : undefined;
+            if (!kb) return;
+            this.hideHelp();
+            this.fire(kb);
         });
 
         // Add close instruction
         const closeHint = document.createElement('p');
         closeHint.textContent =
-            'Click a shortcut to run it · press ESC or q, or click outside, to close';
+            'Tab or ↑↓ to select · Enter to run · click a shortcut to run it · ESC closes';
         closeHint.style.cssText = `
       margin: 20px 0 0 0;
       text-align: center;
@@ -814,6 +1148,8 @@ export class KeybindingRegistry {
 
         this.helpOverlay.appendChild(panel);
         document.body.appendChild(this.helpOverlay);
+        filter.focus();
+        selectFirst();
         // Fit now and on every resize — the JS column budget follows the
         // same live viewport the panel's CSS max-width already tracks.
         this.fitHelpColumns(panel, groups);
@@ -841,7 +1177,10 @@ export class KeybindingRegistry {
                         label.textContent = `${expand ? '▾' : '▸'}${label.textContent.slice(1)}`;
                     }
                     this.fitHelpColumns(panel, groups);
+                    // Collapsing can hide the selected member; reselect a stop.
+                    if (selected && !isShown(selected)) selectFirst();
                 }
+                filter.focus();
                 return;
             }
             const row = target?.closest('.exo-help-row');
@@ -861,7 +1200,11 @@ export class KeybindingRegistry {
             }
             if (!target || !panel.contains(target)) {
                 this.hideHelp();
+                return;
             }
+            // A click elsewhere in the panel is inert; keep the filter focused
+            // so keyboard navigation keeps working.
+            filter.focus();
         });
 
         // Close on ESC

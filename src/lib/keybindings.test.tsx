@@ -902,6 +902,566 @@ describe('when guards, silent bindings, and interactive help', () => {
         });
     });
 
+    describe('help filter', () => {
+        const registerViews = (handlers: Array<() => void>) =>
+            handlers.forEach((handler, i) =>
+                registry.register({
+                    sequence: ['g', String(i + 1)],
+                    description: `Show view ${i + 1}`,
+                    helpGroup: 'Show view N',
+                    handler,
+                    context: 'Panel',
+                }),
+            );
+        const filterInput = () => document.querySelector<HTMLInputElement>('#exo-help-filter')!;
+        const typeQuery = (value: string) => {
+            const input = filterInput();
+            input.value = value;
+            input.dispatchEvent(new Event('input', {bubbles: true}));
+        };
+        const isRowVisible = (row: HTMLElement): boolean => {
+            let node: HTMLElement | null = row;
+            while (node) {
+                if (node.style.display === 'none') return false;
+                if (node.id === 'exo-help-groups') return true;
+                node = node.parentElement;
+            }
+            return true;
+        };
+        const visibleDescriptions = () =>
+            Array.from(document.querySelectorAll<HTMLElement>('.exo-help-row'))
+                .filter(isRowVisible)
+                .map((row) => row.textContent ?? '');
+        const groupHeader = () => document.querySelector<HTMLElement>('.exo-help-group')!;
+        const groupMembers = () => groupHeader().nextElementSibling as HTMLElement;
+
+        it('opens with the filter focused and shows every row on an empty query', () => {
+            registry.register({key: 'z', description: 'Zap the page', handler: vi.fn()});
+            registry.register({key: 'x', description: 'Xylophone', handler: vi.fn()});
+
+            registry.showHelp();
+
+            expect(document.activeElement).toBe(filterInput());
+            expect(filterInput().value).toBe('');
+            const visible = visibleDescriptions();
+            expect(visible.some((text) => text.includes('Zap the page'))).toBe(true);
+            expect(visible.some((text) => text.includes('Xylophone'))).toBe(true);
+        });
+
+        it('filters case-insensitively by subsequence over description, key and context', () => {
+            registry.register({
+                key: 'z',
+                description: 'Zap the page',
+                handler: vi.fn(),
+                context: 'Panel',
+            });
+            registry.register({
+                key: 'x',
+                description: 'Xylophone',
+                handler: vi.fn(),
+                context: 'Other',
+            });
+            registry.showHelp();
+
+            typeQuery('ZPG');
+            expect(visibleDescriptions().some((text) => text.includes('Zap the page'))).toBe(true);
+            expect(visibleDescriptions().some((text) => text.includes('Xylophone'))).toBe(false);
+
+            typeQuery('x');
+            expect(visibleDescriptions().some((text) => text.includes('Xylophone'))).toBe(true);
+            expect(visibleDescriptions().some((text) => text.includes('Zap the page'))).toBe(false);
+
+            typeQuery('panel');
+            expect(visibleDescriptions().some((text) => text.includes('Zap the page'))).toBe(true);
+            expect(visibleDescriptions().some((text) => text.includes('Xylophone'))).toBe(false);
+        });
+
+        it('hides a context whose rows all fall away', () => {
+            registry.register({
+                key: 'z',
+                description: 'Zap the page',
+                handler: vi.fn(),
+                context: 'Panel',
+            });
+            registry.register({
+                key: 'x',
+                description: 'Xylophone',
+                handler: vi.fn(),
+                context: 'Other',
+            });
+            registry.showHelp();
+
+            typeQuery('zap');
+
+            const headers = Array.from(
+                document.querySelectorAll<HTMLElement>('#exo-help-groups h3'),
+            );
+            const headerFor = (name: string) => headers.find((h) => h.textContent === name)!;
+            expect(headerFor('Panel').parentElement!.style.display).not.toBe('none');
+            expect(headerFor('Other').parentElement!.style.display).toBe('none');
+        });
+
+        it('reveals a matching helpGroup expanded with only its matching members', () => {
+            registerViews([vi.fn(), vi.fn(), vi.fn()]);
+            registry.showHelp();
+
+            typeQuery('show view 2');
+
+            expect(groupHeader().getAttribute('aria-expanded')).toBe('true');
+            expect(groupHeader().textContent).toContain('▾ Show view N');
+            expect(groupMembers().style.display).toBe('block');
+            const visible = visibleDescriptions();
+            expect(visible.some((text) => text.includes('Show view 2'))).toBe(true);
+            expect(visible.some((text) => text.includes('Show view 1'))).toBe(false);
+            expect(visible.some((text) => text.includes('Show view 3'))).toBe(false);
+        });
+
+        it('typing into the filter does not fire registry or page bindings', async () => {
+            const handler = vi.fn();
+            registry.register({key: 'a', description: 'Alpha', handler});
+            registry.showHelp();
+            const input = filterInput();
+            input.focus();
+
+            const keystrokes: KeyboardEventInit[] = [
+                {key: 'a'},
+                {key: 'q'},
+                {key: '?', shiftKey: true},
+            ];
+            for (const init of keystrokes) {
+                input.dispatchEvent(new KeyboardEvent('keydown', {...init, bubbles: true}));
+            }
+            await flushFrames();
+
+            expect(handler).not.toHaveBeenCalled();
+            expect(document.body.textContent).toContain('Keyboard Shortcuts');
+        });
+
+        it('Escape closes the overlay from the filter', () => {
+            registry.showHelp();
+
+            filterInput().dispatchEvent(
+                new KeyboardEvent('keydown', {key: 'Escape', bubbles: true}),
+            );
+
+            expect(document.body.textContent).not.toContain('Keyboard Shortcuts');
+        });
+
+        it('Enter runs the first visible matching row and closes', async () => {
+            const zap = vi.fn();
+            const xylophone = vi.fn();
+            registry.register({
+                key: 'z',
+                description: 'Zap the page',
+                handler: zap,
+                context: 'Panel',
+            });
+            registry.register({
+                key: 'x',
+                description: 'Xylophone',
+                handler: xylophone,
+                context: 'Other',
+            });
+            registry.showHelp();
+            typeQuery('zap');
+
+            filterInput().dispatchEvent(
+                new KeyboardEvent('keydown', {key: 'Enter', bubbles: true}),
+            );
+            await flushFrames();
+
+            expect(zap).toHaveBeenCalledOnce();
+            expect(xylophone).not.toHaveBeenCalled();
+            expect(document.body.textContent).not.toContain('Keyboard Shortcuts');
+        });
+
+        it('re-runs the column fit after a filter change', () => {
+            registry.register({key: 'z', description: 'Zap the page', handler: vi.fn()});
+            registry.showHelp();
+            const groupsEl = document.querySelector<HTMLElement>('#exo-help-groups')!;
+            groupsEl.style.columnCount = '';
+
+            typeQuery('zap');
+
+            expect(groupsEl.style.columnCount).toBe('1');
+        });
+
+        it('an empty query restores every row and collapses groups again', () => {
+            registerViews([vi.fn(), vi.fn()]);
+            registry.register({key: 'z', description: 'Zap', handler: vi.fn(), context: 'Panel'});
+            registry.showHelp();
+
+            typeQuery('show view 1');
+            expect(groupHeader().getAttribute('aria-expanded')).toBe('true');
+
+            typeQuery('');
+            expect(groupHeader().getAttribute('aria-expanded')).toBe('false');
+            expect(groupHeader().textContent).toContain('▸ Show view N');
+            expect(groupMembers().style.display).toBe('none');
+            expect(visibleDescriptions().some((text) => text.includes('Zap'))).toBe(true);
+        });
+
+        it('matches modifier words and aliases (shift, cmd/command, option, ctrl, hyper, tab)', () => {
+            registry.register({
+                key: 'G',
+                modifiers: {shift: true},
+                description: 'Jump',
+                handler: vi.fn(),
+                context: 'Panel',
+            });
+            registry.register({
+                key: 'C',
+                modifiers: {meta: true, shift: true},
+                description: 'Copy',
+                handler: vi.fn(),
+                context: 'Panel',
+            });
+            registry.register({
+                key: 'z',
+                modifiers: {alt: true},
+                description: 'Zap',
+                handler: vi.fn(),
+                context: 'Panel',
+            });
+            registry.register({
+                key: 'k',
+                modifiers: {ctrl: true},
+                description: 'Kill',
+                handler: vi.fn(),
+                context: 'Panel',
+            });
+            registry.register({
+                key: 'H',
+                modifiers: {ctrl: true, alt: true, meta: true, shift: true},
+                description: 'Hype',
+                handler: vi.fn(),
+                context: 'Panel',
+            });
+            registry.register({
+                key: 'Tab',
+                description: 'Move focus',
+                handler: vi.fn(),
+                context: 'Panel',
+            });
+            registry.showHelp();
+
+            typeQuery('shift g');
+            expect(visibleDescriptions().some((text) => text.includes('Jump'))).toBe(true);
+
+            typeQuery('command shift c');
+            expect(visibleDescriptions().some((text) => text.includes('Copy'))).toBe(true);
+            expect(visibleDescriptions().some((text) => text.includes('Jump'))).toBe(false);
+
+            typeQuery('option');
+            expect(visibleDescriptions().some((text) => text.includes('Zap'))).toBe(true);
+
+            typeQuery('control');
+            expect(visibleDescriptions().some((text) => text.includes('Kill'))).toBe(true);
+
+            typeQuery('hyper');
+            expect(visibleDescriptions().some((text) => text.includes('Hype'))).toBe(true);
+            expect(visibleDescriptions().some((text) => text.includes('Jump'))).toBe(false);
+
+            typeQuery('tab');
+            expect(visibleDescriptions().some((text) => text.includes('Move focus'))).toBe(true);
+
+            // The glyphs stay as they were; only the searchable words changed.
+            expect(findHelpRow('Jump').querySelector('kbd')?.textContent).toBe('⇧ + G');
+        });
+
+        it('matches tokens in any order, so context + modifier + key finds one row', () => {
+            registry.register({
+                key: 'G',
+                modifiers: {shift: true},
+                description: 'Jump to last pipeline',
+                handler: vi.fn(),
+                context: 'Spinnaker',
+            });
+            registry.register({
+                key: 'e',
+                description: 'Toggle execution details',
+                handler: vi.fn(),
+                context: 'Spinnaker',
+            });
+            registry.register({
+                key: 'x',
+                description: 'Xylophone',
+                handler: vi.fn(),
+                context: 'Other',
+            });
+            registry.showHelp();
+
+            typeQuery('spinnaker');
+            expect(visibleDescriptions().some((t) => t.includes('Jump to last pipeline'))).toBe(
+                true,
+            );
+            expect(visibleDescriptions().some((t) => t.includes('Toggle execution details'))).toBe(
+                true,
+            );
+            expect(visibleDescriptions().some((t) => t.includes('Xylophone'))).toBe(false);
+
+            typeQuery('spinnaker shift g');
+            expect(visibleDescriptions().some((t) => t.includes('Jump to last pipeline'))).toBe(
+                true,
+            );
+            expect(visibleDescriptions().some((t) => t.includes('Toggle execution details'))).toBe(
+                false,
+            );
+
+            typeQuery('g shift spinnaker');
+            expect(visibleDescriptions().some((t) => t.includes('Jump to last pipeline'))).toBe(
+                true,
+            );
+        });
+
+        it('matches a quoted term against the displayed key, case-sensitively', () => {
+            registry.register({
+                key: 'g',
+                description: 'Lower g',
+                handler: vi.fn(),
+                context: 'Panel',
+            });
+            registry.register({
+                key: 'G',
+                modifiers: {shift: true},
+                description: 'Upper G',
+                handler: vi.fn(),
+                context: 'Panel',
+            });
+            registry.register({
+                sequence: ['g', 'g'],
+                description: 'Chord',
+                handler: vi.fn(),
+                context: 'Panel',
+            });
+            registry.showHelp();
+
+            // Unquoted: case-insensitive, matches both g and ⇧ + G.
+            typeQuery('g');
+            expect(visibleDescriptions().some((t) => t.includes('Lower g'))).toBe(true);
+            expect(visibleDescriptions().some((t) => t.includes('Upper G'))).toBe(true);
+
+            // Quoted: exact case on the displayed key — only ⇧ + G.
+            typeQuery('"G"');
+            expect(visibleDescriptions().some((t) => t.includes('Upper G'))).toBe(true);
+            expect(visibleDescriptions().some((t) => t.includes('Lower g'))).toBe(false);
+
+            // A quoted full key matches the same row; a quoted sequence of the
+            // wrong case does not.
+            typeQuery('"⇧ + G"');
+            expect(visibleDescriptions().some((t) => t.includes('Upper G'))).toBe(true);
+            typeQuery('"GG"');
+            expect(visibleDescriptions().some((t) => t.includes('Chord'))).toBe(false);
+        });
+
+        it('combines quoted and unquoted tokens and filters live on an open quote', () => {
+            registry.register({
+                key: 'G',
+                modifiers: {shift: true},
+                description: 'Jump',
+                handler: vi.fn(),
+                context: 'Spinnaker',
+            });
+            registry.register({
+                key: 'g',
+                description: 'Lower g',
+                handler: vi.fn(),
+                context: 'Spinnaker',
+            });
+            registry.register({
+                key: 'x',
+                description: 'Other',
+                handler: vi.fn(),
+                context: 'Other',
+            });
+            registry.showHelp();
+
+            // Quoted + unquoted tokens combine (any order).
+            typeQuery('spinnaker "G"');
+            expect(visibleDescriptions().some((t) => t.includes('Jump'))).toBe(true);
+            expect(visibleDescriptions().some((t) => t.includes('Lower g'))).toBe(false);
+            expect(visibleDescriptions().some((t) => t.includes('Other'))).toBe(false);
+
+            // An unterminated quote filters live as if closed.
+            typeQuery('"G');
+            expect(visibleDescriptions().some((t) => t.includes('Jump'))).toBe(true);
+            expect(visibleDescriptions().some((t) => t.includes('Lower g'))).toBe(false);
+
+            // An empty quoted term adds no constraint.
+            typeQuery('""');
+            expect(visibleDescriptions().some((t) => t.includes('Jump'))).toBe(true);
+            expect(visibleDescriptions().some((t) => t.includes('Other'))).toBe(true);
+        });
+    });
+
+    describe('help keyboard navigation', () => {
+        const registerViews = (handlers: Array<() => void>) =>
+            handlers.forEach((handler, i) =>
+                registry.register({
+                    sequence: ['g', String(i + 1)],
+                    description: `Show view ${i + 1}`,
+                    helpGroup: 'Show view N',
+                    handler,
+                    context: 'Panel',
+                }),
+            );
+        const filterInput = () => document.querySelector<HTMLInputElement>('#exo-help-filter')!;
+        const selectedRow = () => document.querySelector<HTMLElement>('.exo-help-selected');
+        const typeQuery = (value: string) => {
+            const input = filterInput();
+            input.value = value;
+            input.dispatchEvent(new Event('input', {bubbles: true}));
+        };
+        const pressInFilter = (key: string, init: KeyboardEventInit = {}) => {
+            filterInput().dispatchEvent(
+                new KeyboardEvent('keydown', {key, bubbles: true, ...init}),
+            );
+        };
+        const isShownRow = (row: HTMLElement): boolean => {
+            let node: HTMLElement | null = row;
+            while (node) {
+                if (node.style.display === 'none') return false;
+                if (node.id === 'exo-help-groups') return true;
+                node = node.parentElement;
+            }
+            return true;
+        };
+        const visibleRows = () =>
+            Array.from(document.querySelectorAll<HTMLElement>('.exo-help-row')).filter(isShownRow);
+
+        it('selects the first visible active row on open and keeps focus in the filter', () => {
+            registry.register({key: 'a', description: 'Alpha', handler: vi.fn(), context: 'Panel'});
+
+            registry.showHelp();
+
+            expect(document.activeElement).toBe(filterInput());
+            expect(selectedRow()).toBe(visibleRows()[0]);
+        });
+
+        it('Tab / ArrowDown move forward, Shift+Tab / ArrowUp back, wrapping at the ends', () => {
+            registry.register({key: 'a', description: 'Alpha', handler: vi.fn(), context: 'Panel'});
+            registry.register({key: 'b', description: 'Beta', handler: vi.fn(), context: 'Panel'});
+            registry.showHelp();
+            const rows = visibleRows();
+
+            pressInFilter('Tab');
+            expect(selectedRow()).toBe(rows[1]);
+            pressInFilter('ArrowDown');
+            expect(selectedRow()).toBe(rows[2]);
+            pressInFilter('Tab', {shiftKey: true});
+            expect(selectedRow()).toBe(rows[1]);
+            pressInFilter('ArrowUp');
+            expect(selectedRow()).toBe(rows[0]);
+            pressInFilter('ArrowUp');
+            expect(selectedRow()).toBe(rows[rows.length - 1]);
+        });
+
+        it('skips rows the filter hides and rows whose guard is false', () => {
+            registry.register({key: 'a', description: 'Alpha', handler: vi.fn(), context: 'Panel'});
+            registry.register({
+                key: 'b',
+                description: 'Beta',
+                handler: vi.fn(),
+                when: () => false,
+                context: 'Panel',
+            });
+            registry.register({key: 'c', description: 'Gamma', handler: vi.fn(), context: 'Panel'});
+            registry.showHelp();
+            typeQuery('panel');
+
+            expect(selectedRow()?.textContent).toContain('Alpha');
+            pressInFilter('Tab');
+            expect(selectedRow()?.textContent).toContain('Gamma');
+        });
+
+        it('keeps focus in the filter while navigating', () => {
+            registry.register({key: 'a', description: 'Alpha', handler: vi.fn()});
+            registry.showHelp();
+
+            pressInFilter('Tab');
+
+            expect(document.activeElement).toBe(filterInput());
+        });
+
+        it('Enter runs the selected row and closes the overlay', async () => {
+            const alpha = vi.fn();
+            const beta = vi.fn();
+            registry.register({key: 'a', description: 'Alpha', handler: alpha, context: 'Panel'});
+            registry.register({key: 'b', description: 'Beta', handler: beta, context: 'Panel'});
+            registry.showHelp();
+            typeQuery('panel');
+            pressInFilter('Tab');
+
+            pressInFilter('Enter');
+            await flushFrames();
+
+            expect(beta).toHaveBeenCalledOnce();
+            expect(alpha).not.toHaveBeenCalled();
+            expect(document.body.textContent).not.toContain('Keyboard Shortcuts');
+        });
+
+        it('typing resets the selection to the first match, so Enter runs it', async () => {
+            const alpha = vi.fn();
+            const beta = vi.fn();
+            registry.register({key: 'a', description: 'Alpha', handler: alpha, context: 'Panel'});
+            registry.register({key: 'b', description: 'Beta', handler: beta, context: 'Panel'});
+            registry.showHelp();
+            pressInFilter('Tab');
+
+            typeQuery('beta');
+            expect(selectedRow()?.textContent).toContain('Beta');
+
+            pressInFilter('Enter');
+            await flushFrames();
+
+            expect(beta).toHaveBeenCalledOnce();
+            expect(alpha).not.toHaveBeenCalled();
+        });
+
+        it('Tab into a collapsed helpGroup expands it and reaches its members', () => {
+            registerViews([vi.fn(), vi.fn()]);
+            registry.register({key: 'z', description: 'Zap', handler: vi.fn(), context: 'Panel'});
+            registry.showHelp();
+            const header = document.querySelector<HTMLElement>('.exo-help-group')!;
+            const members = header.nextElementSibling as HTMLElement;
+            expect(header.getAttribute('aria-expanded')).toBe('false');
+
+            pressInFilter('Tab');
+            pressInFilter('Tab');
+
+            expect(header.getAttribute('aria-expanded')).toBe('true');
+            expect(members.style.display).toBe('block');
+            expect(selectedRow()?.textContent).toContain('Show view 1');
+        });
+
+        it('leaves no selection when nothing matches, and Tab/Enter are inert', async () => {
+            registry.register({key: 'a', description: 'Alpha', handler: vi.fn(), context: 'Panel'});
+            registry.showHelp();
+
+            typeQuery('zzzznomatch');
+
+            expect(selectedRow()).toBeNull();
+            pressInFilter('Tab');
+            expect(selectedRow()).toBeNull();
+            pressInFilter('Enter');
+            await flushFrames();
+            expect(document.body.textContent).toContain('Keyboard Shortcuts');
+        });
+
+        it('the selection highlight survives mouseleave', () => {
+            registry.register({key: 'a', description: 'Alpha', handler: vi.fn()});
+            registry.showHelp();
+            const row = selectedRow()!;
+
+            row.dispatchEvent(new Event('mouseenter'));
+            row.dispatchEvent(new Event('mouseleave'));
+
+            expect(row.classList.contains('exo-help-selected')).toBe(true);
+            expect(row.style.background).not.toBe('transparent');
+            expect(row.style.background).not.toBe('');
+        });
+    });
+
     it('hovering a help row highlights it', () => {
         registry.register({key: 'z', description: 'Zap the page', handler: vi.fn()});
         registry.showHelp();
